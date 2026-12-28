@@ -1,0 +1,13 @@
+# Kredensial produksi hosting tidak boleh ikut terunggah ke GitHub
+config/database.prod.php
+
+# File sistem Windows / macOS
+desktop.ini
+Thumbs.db
+.DS_Store
+
+# Gambar hasil unggahan uji lokal
+uploads/*.jpg
+uploads/*.jpeg
+uploads/*.png
+uploads/*.webp
