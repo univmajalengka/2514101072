@@ -10,6 +10,8 @@
 - **Website Online (HTTPS):** https://ocean-dream.42web.io/
 - **Panel Kelola CRUD:** https://ocean-dream.42web.io/kelola.php
 - **Cek Koneksi & Setup Database:** https://ocean-dream.42web.io/setup.php
+- **Link Video Demo:** https://youtu.be/-8q8eUv1FOE?si=3Tchim1ji5wApN_X
+- **Dokumen Capstone (PDF):** `DOKUMENTASI_CAPSTONE.pdf` (tersedia langsung di folder ini)
 
 ## Ringkasan Fitur
 
@@ -25,7 +27,7 @@
    - Menggunakan **PDO Prepared Statements** dan perlindungan **CSRF token** pada setiap aksi tambah, ubah, dan hapus.
    - **CRUD Paket Wisata & Harga:** Tambah, cari/filter/urutkan, edit tarif weekday/weekend dan fasilitas, toggle status aktif/nonaktif 1 klik, pilih foto dokumentasi atau unggah gambar baru (JPG/PNG/WebP maks. 3 MB), dan hapus data lewat dialog konfirmasi.
    - **CRUD Jadwal Wahana:** Tambah, ubah, toggle status aktif/nonaktif, dan hapus jadwal pertunjukan.
-   - **Kelola Reservasi Masuk:** Pantau daftar reservasi pengunjung, filter berdasarkan status atau kode booking, perbarui status (`menunggu`, `dikonfirmasi`, `selesai`, `dibatalkan`), dan hapus data.
+   - **Kelola Reservasi Masuk (CRUD Penuh):** Catat reservasi baru, pantau daftar reservasi pengunjung, filter berdasarkan status atau kode booking, edit seluruh data pesanan, perbarui status (`menunggu`, `dikonfirmasi`, `selesai`, `dibatalkan`), dan hapus data lewat dialog konfirmasi.
 
 > **Catatan data contoh:** Harga paket dan jam pertunjukan bawaan pada skema SQL adalah data contoh simulasi agar seluruh fitur CRUD dan kalkulator dapat langsung diuji. Tarif serta jadwal resmi mengikuti kebijakan pengelola Ancol.
 
@@ -35,6 +37,7 @@
 tugas_akhir_capstone/
 ├── .htaccess
 ├── .gitignore
+├── DOKUMENTASI_CAPSTONE.pdf
 ├── Jalankan-PHP-Lokal.bat
 ├── Salin-Ke-XAMPP.bat
 ├── README.md

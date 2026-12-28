@@ -302,6 +302,114 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         }
         header('Location: kelola.php?tab=jadwal');
         exit;
+    } elseif ($action === 'create_reservasi' || $action === 'update_reservasi') {
+        $activeTab = 'reservasi';
+        $editId = $action === 'update_reservasi' ? (int) ($_POST['id'] ?? 0) : 0;
+
+        $paketId = filter_var($_POST['paket_id'] ?? '', FILTER_VALIDATE_INT);
+        $namaPengunjung = trim((string) ($_POST['nama_pengunjung'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $telepon = trim((string) ($_POST['telepon'] ?? ''));
+        $tanggal = trim((string) ($_POST['tanggal_kunjungan'] ?? ''));
+        $jumlah = filter_var($_POST['jumlah_pengunjung'] ?? '', FILTER_VALIDATE_INT);
+        $status = (string) ($_POST['status'] ?? 'menunggu');
+        $catatan = trim((string) ($_POST['catatan'] ?? ''));
+
+        if (!$paketId || $paketId < 1) {
+            $formErrors['res_paket_id'] = 'Pilih salah satu paket wisata.';
+        }
+        if (mb_strlen($namaPengunjung) < 3) {
+            $formErrors['res_nama'] = 'Nama pengunjung minimal 3 karakter.';
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $formErrors['res_email'] = 'Masukkan alamat email yang valid.';
+        }
+        if (!preg_match('/^[0-9+\s-]{8,20}$/', $telepon)) {
+            $formErrors['res_telepon'] = 'Masukkan nomor telepon aktif (8 sampai 20 digit).';
+        }
+        $dateObj = DateTimeImmutable::createFromFormat('Y-m-d', $tanggal);
+        if (!$dateObj || $dateObj->format('Y-m-d') !== $tanggal) {
+            $formErrors['res_tanggal'] = 'Pilih tanggal kunjungan yang valid.';
+        }
+        if (!$jumlah || $jumlah < 1 || $jumlah > 200) {
+            $formErrors['res_jumlah'] = 'Jumlah pengunjung harus antara 1 sampai 200 orang.';
+        }
+        if (!in_array($status, ['menunggu', 'dikonfirmasi', 'selesai', 'dibatalkan'], true)) {
+            $status = 'menunggu';
+        }
+
+        $selectedPaket = null;
+        if (empty($formErrors)) {
+            $stmt = $pdo->prepare('SELECT * FROM paket_wisata WHERE id = ? LIMIT 1');
+            $stmt->execute([$paketId]);
+            $selectedPaket = $stmt->fetch() ?: null;
+            if (!$selectedPaket) {
+                $formErrors['res_paket_id'] = 'Paket wisata yang dipilih tidak ditemukan.';
+            }
+        }
+
+        if (empty($formErrors) && $selectedPaket) {
+            $dayType = detect_day_type($tanggal);
+            $unitPrice = $dayType === 'weekend'
+                ? (int) $selectedPaket['harga_weekend']
+                : (int) $selectedPaket['harga_weekday'];
+            $totalPrice = $unitPrice * (int) $jumlah;
+
+            if ($action === 'create_reservasi') {
+                $kode = generate_booking_code();
+                $stmt = $pdo->prepare(
+                    'INSERT INTO reservasi
+                    (kode_booking, paket_id, nama_paket_snapshot, nama_pengunjung, email, telepon, tanggal_kunjungan, tipe_hari, jumlah_pengunjung, harga_satuan, total_harga, catatan, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                );
+                $stmt->execute([
+                    $kode,
+                    (int) $selectedPaket['id'],
+                    $selectedPaket['nama_paket'],
+                    $namaPengunjung,
+                    $email,
+                    $telepon,
+                    $tanggal,
+                    $dayType,
+                    (int) $jumlah,
+                    $unitPrice,
+                    $totalPrice,
+                    mb_substr($catatan, 0, 255),
+                    $status,
+                ]);
+                set_flash('success', 'Reservasi baru ' . $kode . ' atas nama ' . $namaPengunjung . ' berhasil disimpan.');
+                header('Location: kelola.php?tab=reservasi');
+                exit;
+            }
+
+            if ($action === 'update_reservasi' && $editId > 0) {
+                $stmt = $pdo->prepare(
+                    'UPDATE reservasi
+                     SET paket_id = ?, nama_paket_snapshot = ?, nama_pengunjung = ?, email = ?, telepon = ?,
+                         tanggal_kunjungan = ?, tipe_hari = ?, jumlah_pengunjung = ?, harga_satuan = ?, total_harga = ?,
+                         catatan = ?, status = ?
+                     WHERE id = ?'
+                );
+                $stmt->execute([
+                    (int) $selectedPaket['id'],
+                    $selectedPaket['nama_paket'],
+                    $namaPengunjung,
+                    $email,
+                    $telepon,
+                    $tanggal,
+                    $dayType,
+                    (int) $jumlah,
+                    $unitPrice,
+                    $totalPrice,
+                    mb_substr($catatan, 0, 255),
+                    $status,
+                    $editId,
+                ]);
+                set_flash('success', 'Perubahan reservasi atas nama ' . $namaPengunjung . ' berhasil disimpan.');
+                header('Location: kelola.php?tab=reservasi');
+                exit;
+            }
+        }
     } elseif ($action === 'update_reservasi_status') {
         $id = (int) ($_POST['id'] ?? 0);
         $newStatus = (string) ($_POST['status'] ?? '');
@@ -340,6 +448,8 @@ $jadwalList = [];
 $editingJadwal = null;
 
 $reservasiList = [];
+$editingReservasi = null;
+$allPaketOptions = [];
 
 $searchQuery = trim((string) ($_GET['q'] ?? ''));
 $filterKategori = trim((string) ($_GET['kategori'] ?? ''));
@@ -415,6 +525,15 @@ if ($pdo) {
             $stmt->execute($params);
             $jadwalList = $stmt->fetchAll();
         } elseif ($activeTab === 'reservasi') {
+            $allPaketOptions = $pdo->query('SELECT id, nama_paket, harga_weekday, harga_weekend, min_pengunjung FROM paket_wisata ORDER BY urutan ASC, id ASC')->fetchAll();
+
+            $editId = (int) ($_GET['edit'] ?? 0);
+            if ($editId > 0) {
+                $stmt = $pdo->prepare('SELECT * FROM reservasi WHERE id = ? LIMIT 1');
+                $stmt->execute([$editId]);
+                $editingReservasi = $stmt->fetch() ?: null;
+            }
+
             $sql = 'SELECT * FROM reservasi WHERE 1=1';
             $params = [];
             if ($searchQuery !== '') {
@@ -467,6 +586,21 @@ $jadwalForm = [
     'urutan' => $_POST['urutan'] ?? ($editingJadwal['urutan'] ?? '0'),
 ];
 $isEditingJadwal = $editingJadwal !== null || (($_POST['action'] ?? '') === 'update_jadwal' && (int) ($jadwalForm['id'] ?? 0) > 0);
+
+$resPosted = in_array((string) ($_POST['action'] ?? ''), ['create_reservasi', 'update_reservasi'], true);
+$reservasiForm = [
+    'id' => $editingReservasi['id'] ?? ($resPosted ? ($_POST['id'] ?? 0) : 0),
+    'kode_booking' => $editingReservasi['kode_booking'] ?? '',
+    'paket_id' => $resPosted ? ($_POST['paket_id'] ?? '') : ($editingReservasi['paket_id'] ?? ''),
+    'nama_pengunjung' => $resPosted ? ($_POST['nama_pengunjung'] ?? '') : ($editingReservasi['nama_pengunjung'] ?? ''),
+    'email' => $resPosted ? ($_POST['email'] ?? '') : ($editingReservasi['email'] ?? ''),
+    'telepon' => $resPosted ? ($_POST['telepon'] ?? '') : ($editingReservasi['telepon'] ?? ''),
+    'tanggal_kunjungan' => $resPosted ? ($_POST['tanggal_kunjungan'] ?? '') : ($editingReservasi['tanggal_kunjungan'] ?? date('Y-m-d', strtotime('+1 day'))),
+    'jumlah_pengunjung' => $resPosted ? ($_POST['jumlah_pengunjung'] ?? '2') : ($editingReservasi['jumlah_pengunjung'] ?? '2'),
+    'status' => $resPosted ? ($_POST['status'] ?? 'menunggu') : ($editingReservasi['status'] ?? 'menunggu'),
+    'catatan' => $resPosted ? ($_POST['catatan'] ?? '') : ($editingReservasi['catatan'] ?? ''),
+];
+$isEditingReservasi = $editingReservasi !== null || (($_POST['action'] ?? '') === 'update_reservasi' && (int) ($reservasiForm['id'] ?? 0) > 0);
 
 $flash = get_flash();
 $csrf = csrf_token();
@@ -1235,115 +1369,281 @@ $csrf = csrf_token();
       </div>
 
     <?php elseif ($dbError === null && $activeTab === 'reservasi'): ?>
-      <div class="container" style="padding-block: 2rem 3.25rem;">
-        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-          <h2 style="font-size: 1.35rem;">Daftar Reservasi Pengunjung</h2>
-          <a href="index.php#reservasi" class="btn btn-primary btn-sm">Buat Simulasi Reservasi Baru</a>
-        </div>
-
-        <form method="get" action="kelola.php" class="toolbar-inline">
-          <input type="hidden" name="tab" value="reservasi">
-          <div class="toolbar-filters">
-            <label for="res-q" class="sr-only">Cari reservasi</label>
-            <input type="search" id="res-q" name="q" placeholder="Cari kode booking, nama, atau email..." value="<?= e($searchQuery) ?>" style="flex: 1 1 240px;">
-            <label for="res-st" class="sr-only">Filter status reservasi</label>
-            <select id="res-st" name="status">
-              <option value="">Semua status</option>
-              <option value="menunggu" <?= $filterStatus === 'menunggu' ? 'selected' : '' ?>>Menunggu</option>
-              <option value="dikonfirmasi" <?= $filterStatus === 'dikonfirmasi' ? 'selected' : '' ?>>Dikonfirmasi</option>
-              <option value="selesai" <?= $filterStatus === 'selesai' ? 'selected' : '' ?>>Selesai</option>
-              <option value="dibatalkan" <?= $filterStatus === 'dibatalkan' ? 'selected' : '' ?>>Dibatalkan</option>
-            </select>
-            <button type="submit" class="btn btn-secondary btn-sm">Terapkan</button>
-            <?php if ($searchQuery !== '' || $filterStatus !== ''): ?>
-              <a href="kelola.php?tab=reservasi" class="btn btn-outline btn-sm">Reset</a>
+      <div class="container console-grid">
+        <section class="panel" aria-labelledby="form-reservasi-heading">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem;">
+            <div>
+              <h2 id="form-reservasi-heading" style="font-size: 1.35rem;">
+                <?= $isEditingReservasi ? 'Edit Reservasi' : 'Catat Reservasi Baru' ?>
+              </h2>
+              <?php if ($isEditingReservasi && $reservasiForm['kode_booking'] !== ''): ?>
+                <span class="field-hint tabular">Kode: <?= e((string) $reservasiForm['kode_booking']) ?></span>
+              <?php else: ?>
+                <span class="field-hint">Catat pesanan pengunjung langsung ke database MySQL.</span>
+              <?php endif; ?>
+            </div>
+            <?php if ($isEditingReservasi): ?>
+              <a href="kelola.php?tab=reservasi" class="btn btn-outline btn-sm">Batal Edit</a>
             <?php endif; ?>
           </div>
-        </form>
 
-        <?php if (empty($reservasiList)): ?>
-          <div class="state-box">
-            <h3><?= ($searchQuery !== '' || $filterStatus !== '') ? 'Tidak ada reservasi yang sesuai filter' : 'Belum ada data reservasi tersimpan' ?></h3>
-            <p>
-              <?= ($searchQuery !== '' || $filterStatus !== '')
-                ? 'Ubah kata kunci pencarian atau reset filter status.'
-                : 'Reservasi yang dibuat pengunjung melalui formulir di halaman utama akan langsung muncul di tabel ini.' ?>
-            </p>
-            <a href="<?= ($searchQuery !== '' || $filterStatus !== '') ? 'kelola.php?tab=reservasi' : 'index.php#reservasi' ?>" class="btn btn-outline btn-sm">
-              <?= ($searchQuery !== '' || $filterStatus !== '') ? 'Reset Filter' : 'Buka Formulir Reservasi' ?>
-            </a>
+          <form method="post" action="kelola.php?tab=reservasi<?= $isEditingReservasi ? '&edit=' . (int) $reservasiForm['id'] : '' ?>" novalidate>
+            <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="<?= $isEditingReservasi ? 'update_reservasi' : 'create_reservasi' ?>">
+            <?php if ($isEditingReservasi): ?>
+              <input type="hidden" name="id" value="<?= (int) $reservasiForm['id'] ?>">
+            <?php endif; ?>
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="admin_res_paket">Paket Wisata</label>
+                <select id="admin_res_paket" name="paket_id" required <?= isset($formErrors['res_paket_id']) ? 'aria-invalid="true"' : '' ?>>
+                  <option value="">Pilih paket wisata</option>
+                  <?php foreach ($allPaketOptions as $opt): ?>
+                    <option value="<?= (int) $opt['id'] ?>" <?= (int) $reservasiForm['paket_id'] === (int) $opt['id'] ? 'selected' : '' ?>>
+                      <?= e($opt['nama_paket']) ?> (<?= e(format_rupiah((int) $opt['harga_weekday'])) ?> / <?= e(format_rupiah((int) $opt['harga_weekend'])) ?>)
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+                <?php if (isset($formErrors['res_paket_id'])): ?>
+                  <span class="field-error" role="alert"><?= e($formErrors['res_paket_id']) ?></span>
+                <?php endif; ?>
+              </div>
+
+              <div class="field">
+                <label for="admin_res_nama">Nama Pengunjung</label>
+                <input
+                  type="text"
+                  id="admin_res_nama"
+                  name="nama_pengunjung"
+                  placeholder="Nama lengkap pengunjung"
+                  value="<?= e((string) $reservasiForm['nama_pengunjung']) ?>"
+                  required
+                  <?= isset($formErrors['res_nama']) ? 'aria-invalid="true"' : '' ?>
+                >
+                <?php if (isset($formErrors['res_nama'])): ?>
+                  <span class="field-error" role="alert"><?= e($formErrors['res_nama']) ?></span>
+                <?php endif; ?>
+              </div>
+
+              <div class="form-grid form-grid-2">
+                <div class="field">
+                  <label for="admin_res_telepon">Nomor WhatsApp / HP</label>
+                  <input
+                    type="tel"
+                    id="admin_res_telepon"
+                    name="telepon"
+                    placeholder="08xxxxxxxxxx"
+                    value="<?= e((string) $reservasiForm['telepon']) ?>"
+                    required
+                    <?= isset($formErrors['res_telepon']) ? 'aria-invalid="true"' : '' ?>
+                  >
+                  <?php if (isset($formErrors['res_telepon'])): ?>
+                    <span class="field-error" role="alert"><?= e($formErrors['res_telepon']) ?></span>
+                  <?php endif; ?>
+                </div>
+
+                <div class="field">
+                  <label for="admin_res_email">Email</label>
+                  <input
+                    type="email"
+                    id="admin_res_email"
+                    name="email"
+                    placeholder="nama@contoh.com"
+                    value="<?= e((string) $reservasiForm['email']) ?>"
+                    required
+                    <?= isset($formErrors['res_email']) ? 'aria-invalid="true"' : '' ?>
+                  >
+                  <?php if (isset($formErrors['res_email'])): ?>
+                    <span class="field-error" role="alert"><?= e($formErrors['res_email']) ?></span>
+                  <?php endif; ?>
+                </div>
+              </div>
+
+              <div class="form-grid form-grid-2">
+                <div class="field">
+                  <label for="admin_res_tanggal">Tanggal Kunjungan</label>
+                  <input
+                    type="date"
+                    id="admin_res_tanggal"
+                    name="tanggal_kunjungan"
+                    value="<?= e((string) $reservasiForm['tanggal_kunjungan']) ?>"
+                    required
+                    <?= isset($formErrors['res_tanggal']) ? 'aria-invalid="true"' : '' ?>
+                  >
+                  <?php if (isset($formErrors['res_tanggal'])): ?>
+                    <span class="field-error" role="alert"><?= e($formErrors['res_tanggal']) ?></span>
+                  <?php endif; ?>
+                </div>
+
+                <div class="field">
+                  <label for="admin_res_jumlah">Jumlah Pengunjung</label>
+                  <input
+                    type="number"
+                    id="admin_res_jumlah"
+                    name="jumlah_pengunjung"
+                    min="1"
+                    max="200"
+                    value="<?= e((string) $reservasiForm['jumlah_pengunjung']) ?>"
+                    required
+                    <?= isset($formErrors['res_jumlah']) ? 'aria-invalid="true"' : '' ?>
+                  >
+                  <?php if (isset($formErrors['res_jumlah'])): ?>
+                    <span class="field-error" role="alert"><?= e($formErrors['res_jumlah']) ?></span>
+                  <?php endif; ?>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="admin_res_status">Status Reservasi</label>
+                <select id="admin_res_status" name="status">
+                  <option value="menunggu" <?= $reservasiForm['status'] === 'menunggu' ? 'selected' : '' ?>>Menunggu</option>
+                  <option value="dikonfirmasi" <?= $reservasiForm['status'] === 'dikonfirmasi' ? 'selected' : '' ?>>Dikonfirmasi</option>
+                  <option value="selesai" <?= $reservasiForm['status'] === 'selesai' ? 'selected' : '' ?>>Selesai</option>
+                  <option value="dibatalkan" <?= $reservasiForm['status'] === 'dibatalkan' ? 'selected' : '' ?>>Dibatalkan</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="admin_res_catatan">Catatan (Opsional)</label>
+                <textarea
+                  id="admin_res_catatan"
+                  name="catatan"
+                  rows="3"
+                  placeholder="Catatan khusus kunjungan atau permintaan rombongan..."
+                ><?= e((string) $reservasiForm['catatan']) ?></textarea>
+              </div>
+
+              <div style="display: flex; flex-wrap: wrap; gap: 0.65rem;">
+                <button type="submit" class="btn btn-primary">
+                  <?= $isEditingReservasi ? 'Simpan Perubahan' : 'Simpan Reservasi' ?>
+                </button>
+                <?php if ($isEditingReservasi): ?>
+                  <a href="kelola.php?tab=reservasi" class="btn btn-outline">Batal Edit</a>
+                <?php endif; ?>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <section aria-labelledby="daftar-reservasi-heading" style="min-width: 0;">
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 1rem;">
+            <div>
+              <h2 id="daftar-reservasi-heading" style="font-size: 1.35rem;">Data Reservasi (<?= count($reservasiList) ?>)</h2>
+              <span class="field-hint">Total tersimpan di database: <?= $counts['reservasi_total'] ?> reservasi.</span>
+            </div>
+            <a href="index.php#reservasi" class="btn btn-outline btn-sm">Formulir Publik</a>
           </div>
-        <?php else: ?>
-          <div class="data-table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Kode &amp; Pengunjung</th>
-                  <th scope="col">Paket &amp; Tanggal</th>
-                  <th scope="col">Total Estimasi</th>
-                  <th scope="col">Status &amp; Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                <?php foreach ($reservasiList as $res): ?>
-                  <?php $meta = reservation_status_meta((string) $res['status']); ?>
+
+          <form method="get" action="kelola.php" class="toolbar-inline">
+            <input type="hidden" name="tab" value="reservasi">
+            <div class="toolbar-filters">
+              <label for="res-q" class="sr-only">Cari reservasi</label>
+              <input type="search" id="res-q" name="q" placeholder="Cari kode booking, nama, atau email..." value="<?= e($searchQuery) ?>" style="flex: 1 1 200px;">
+              <label for="res-st" class="sr-only">Filter status reservasi</label>
+              <select id="res-st" name="status">
+                <option value="">Semua status</option>
+                <option value="menunggu" <?= $filterStatus === 'menunggu' ? 'selected' : '' ?>>Menunggu</option>
+                <option value="dikonfirmasi" <?= $filterStatus === 'dikonfirmasi' ? 'selected' : '' ?>>Dikonfirmasi</option>
+                <option value="selesai" <?= $filterStatus === 'selesai' ? 'selected' : '' ?>>Selesai</option>
+                <option value="dibatalkan" <?= $filterStatus === 'dibatalkan' ? 'selected' : '' ?>>Dibatalkan</option>
+              </select>
+              <button type="submit" class="btn btn-secondary btn-sm">Terapkan</button>
+              <?php if ($searchQuery !== '' || $filterStatus !== ''): ?>
+                <a href="kelola.php?tab=reservasi" class="btn btn-outline btn-sm">Reset</a>
+              <?php endif; ?>
+            </div>
+          </form>
+
+          <?php if (empty($reservasiList)): ?>
+            <div class="state-box">
+              <h3><?= ($searchQuery !== '' || $filterStatus !== '') ? 'Tidak ada reservasi yang sesuai filter' : 'Belum ada data reservasi tersimpan' ?></h3>
+              <p>
+                <?= ($searchQuery !== '' || $filterStatus !== '')
+                  ? 'Ubah kata kunci pencarian atau reset filter status.'
+                  : 'Catat reservasi melalui formulir di samping atau buat dari halaman utama.' ?>
+              </p>
+              <a href="<?= ($searchQuery !== '' || $filterStatus !== '') ? 'kelola.php?tab=reservasi' : 'index.php#reservasi' ?>" class="btn btn-outline btn-sm">
+                <?= ($searchQuery !== '' || $filterStatus !== '') ? 'Reset Filter' : 'Buka Formulir Reservasi' ?>
+              </a>
+            </div>
+          <?php else: ?>
+            <div class="data-table-wrap">
+              <table class="data-table">
+                <thead>
                   <tr>
-                    <td data-label="Pengunjung">
-                      <div>
-                        <strong class="tabular" style="display: block; color: var(--teal-text);"><?= e($res['kode_booking']) ?></strong>
-                        <span><?= e($res['nama_pengunjung']) ?></span>
-                        <div style="font-size: 0.82rem; color: var(--muted);"><?= e($res['email']) ?> · <?= e($res['telepon']) ?></div>
-                        <?php if ($res['catatan'] !== ''): ?>
-                          <div style="font-size: 0.82rem; color: var(--muted); margin-top: 0.25rem;">Catatan: <?= e($res['catatan']) ?></div>
-                        <?php endif; ?>
-                      </div>
-                    </td>
-                    <td data-label="Paket & Tanggal">
-                      <div>
-                        <strong style="display: block;"><?= e($res['nama_paket_snapshot']) ?></strong>
-                        <span class="tabular" style="font-size: 0.875rem; color: var(--muted);">
-                          <?= e($res['tanggal_kunjungan']) ?> (<?= $res['tipe_hari'] === 'weekend' ? 'Akhir Pekan' : 'Hari Kerja' ?>) · <?= (int) $res['jumlah_pengunjung'] ?> org
-                        </span>
-                      </div>
-                    </td>
-                    <td data-label="Total" class="tabular">
-                      <strong><?= e(format_rupiah((int) $res['total_harga'])) ?></strong>
-                      <div style="font-size: 0.82rem; color: var(--muted);"><?= e(format_rupiah((int) $res['harga_satuan'])) ?> / org</div>
-                    </td>
-                    <td data-label="Status & Aksi">
-                      <div class="row-actions" style="flex-direction: column; align-items: flex-end; gap: 0.5rem;">
-                        <span class="badge <?= e($meta['class']) ?>"><?= e($meta['label']) ?></span>
-                        <form method="post" action="kelola.php?tab=reservasi" class="inline-status-form">
-                          <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
-                          <input type="hidden" name="action" value="update_reservasi_status">
-                          <input type="hidden" name="id" value="<?= (int) $res['id'] ?>">
-                          <label for="status-res-<?= (int) $res['id'] ?>" class="sr-only">Ubah status reservasi <?= e($res['kode_booking']) ?></label>
-                          <select id="status-res-<?= (int) $res['id'] ?>" name="status">
-                            <option value="menunggu" <?= $res['status'] === 'menunggu' ? 'selected' : '' ?>>Menunggu</option>
-                            <option value="dikonfirmasi" <?= $res['status'] === 'dikonfirmasi' ? 'selected' : '' ?>>Dikonfirmasi</option>
-                            <option value="selesai" <?= $res['status'] === 'selesai' ? 'selected' : '' ?>>Selesai</option>
-                            <option value="dibatalkan" <?= $res['status'] === 'dibatalkan' ? 'selected' : '' ?>>Dibatalkan</option>
-                          </select>
-                          <button type="submit" class="btn btn-outline btn-sm">Simpan</button>
-                          <button
-                            type="button"
-                            class="btn btn-danger btn-sm"
-                            data-delete-trigger
-                            data-item-id="<?= (int) $res['id'] ?>"
-                            data-item-name="<?= e($res['kode_booking'] . ' (' . $res['nama_pengunjung'] . ')') ?>"
-                            data-item-action="delete_reservasi"
-                          >
-                            Hapus
-                          </button>
-                        </form>
-                      </div>
-                    </td>
+                    <th scope="col">Kode &amp; Pengunjung</th>
+                    <th scope="col">Paket &amp; Tanggal</th>
+                    <th scope="col">Estimasi &amp; Status</th>
+                    <th scope="col">Aksi</th>
                   </tr>
-                <?php endforeach; ?>
-              </tbody>
-            </table>
-          </div>
-        <?php endif; ?>
+                </thead>
+                <tbody>
+                  <?php foreach ($reservasiList as $res): ?>
+                    <?php $meta = reservation_status_meta((string) $res['status']); ?>
+                    <tr>
+                      <td data-label="Pengunjung">
+                        <div>
+                          <strong class="tabular" style="display: block; color: var(--teal-text);"><?= e($res['kode_booking']) ?></strong>
+                          <span><?= e($res['nama_pengunjung']) ?></span>
+                          <div style="font-size: 0.82rem; color: var(--muted);"><?= e($res['email']) ?></div>
+                          <div style="font-size: 0.82rem; color: var(--muted);"><?= e($res['telepon']) ?></div>
+                          <?php if ($res['catatan'] !== ''): ?>
+                            <div style="font-size: 0.82rem; color: var(--muted); margin-top: 0.25rem;">Catatan: <?= e($res['catatan']) ?></div>
+                          <?php endif; ?>
+                        </div>
+                      </td>
+                      <td data-label="Paket & Tanggal">
+                        <div>
+                          <strong style="display: block;"><?= e($res['nama_paket_snapshot']) ?></strong>
+                          <span class="tabular" style="font-size: 0.85rem; color: var(--muted);">
+                            <?= e($res['tanggal_kunjungan']) ?> (<?= $res['tipe_hari'] === 'weekend' ? 'Akhir Pekan' : 'Hari Kerja' ?>) · <?= (int) $res['jumlah_pengunjung'] ?> org
+                          </span>
+                        </div>
+                      </td>
+                      <td data-label="Estimasi & Status" class="tabular">
+                        <strong style="display: block;"><?= e(format_rupiah((int) $res['total_harga'])) ?></strong>
+                        <div style="margin-top: 0.35rem;">
+                          <span class="badge <?= e($meta['class']) ?>"><?= e($meta['label']) ?></span>
+                        </div>
+                      </td>
+                      <td data-label="Aksi">
+                        <div class="row-actions" style="flex-direction: column; align-items: flex-end; gap: 0.45rem;">
+                          <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                            <a href="kelola.php?tab=reservasi&edit=<?= (int) $res['id'] ?>" class="btn btn-outline btn-sm">Edit</a>
+                            <button
+                              type="button"
+                              class="btn btn-danger btn-sm"
+                              data-delete-trigger
+                              data-item-id="<?= (int) $res['id'] ?>"
+                              data-item-name="<?= e($res['kode_booking'] . ' (' . $res['nama_pengunjung'] . ')') ?>"
+                              data-item-action="delete_reservasi"
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                          <form method="post" action="kelola.php?tab=reservasi" class="inline-status-form">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
+                            <input type="hidden" name="action" value="update_reservasi_status">
+                            <input type="hidden" name="id" value="<?= (int) $res['id'] ?>">
+                            <label for="status-res-<?= (int) $res['id'] ?>" class="sr-only">Ubah status reservasi <?= e($res['kode_booking']) ?></label>
+                            <select id="status-res-<?= (int) $res['id'] ?>" name="status">
+                              <option value="menunggu" <?= $res['status'] === 'menunggu' ? 'selected' : '' ?>>Menunggu</option>
+                              <option value="dikonfirmasi" <?= $res['status'] === 'dikonfirmasi' ? 'selected' : '' ?>>Dikonfirmasi</option>
+                              <option value="selesai" <?= $res['status'] === 'selesai' ? 'selected' : '' ?>>Selesai</option>
+                              <option value="dibatalkan" <?= $res['status'] === 'dibatalkan' ? 'selected' : '' ?>>Dibatalkan</option>
+                            </select>
+                            <button type="submit" class="btn btn-outline btn-sm">Simpan</button>
+                          </form>
+                        </div>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          <?php endif; ?>
+        </section>
       </div>
     <?php endif; ?>
   </main>
