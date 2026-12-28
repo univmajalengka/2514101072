@@ -1,0 +1,38 @@
+=====================================================================
+TUGAS: WEBSITE PENDAFTARAN SISWA BARU (SMK CODING)
+Materi: Menulis Kode dengan Prinsip Guidelines dan Best Practices
+=====================================================================
+
+STRUKTUR FOLDER:
+1. 01_Website_PHP/
+   Berisi seluruh source code aplikasi web PHP (index.php, form-daftar.php,
+   proses-pendaftaran-2.php, edit-siswa.php, proses-edit.php, hapus-siswa.php,
+   koneksi.php, analisis-error.php, DESIGN.md, README.md, calon_siswa.sql,
+   serta folder assets/ dan includes/).
+
+2. 02_Database/
+   - pendaftaran_siswa_xampp.sql : Hasil export database terbaru langsung dari
+                                   MySQL XAMPP (siap impor di phpMyAdmin).
+   - calon_siswa.sql             : Skrip SQL bersih untuk membuat database
+                                   pendaftaran_siswa dan tabel calon_siswa.
+
+3. 03_Laporan_Analisis_Error/
+   - LAPORAN_ERROR.md            : Jawaban lengkap deteksi 10 error pada
+                                   kode soal PDF, pesan error, penyebab, dan
+                                   perbaikannya sesuai best practices.
+
+4. 04_Gambar Website & Database/
+   Berisi dokumentasi tangkapan layar aplikasi (mode Terang, mode Gelap,
+   formulir pendaftaran, halaman analisis error, dan tabel database
+   pendaftaran_siswa di phpMyAdmin).
+
+CARA MENJALANKAN APLIKASI:
+1. Salin isi folder `01_Website_PHP` ke dalam `C:\xampp\htdocs\portal-ppdb-smk-coding`.
+2. Nyalakan Apache dan MySQL melalui XAMPP Control Panel.
+3. Buka http://localhost/phpmyadmin -> pilih tab Import -> pilih file
+   `02_Database/pendaftaran_siswa_xampp.sql` (atau `calon_siswa.sql`) -> klik Import/Go.
+4. Buka di browser:
+   - Daftar Pendaftar : http://localhost/portal-ppdb-smk-coding/index.php
+   - Form Pendaftaran : http://localhost/portal-ppdb-smk-coding/form-daftar.php
+   - Analisis Error   : http://localhost/portal-ppdb-smk-coding/analisis-error.php
+=====================================================================
